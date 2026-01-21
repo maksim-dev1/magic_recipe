@@ -290,6 +290,17 @@ class Endpoints extends _i1.EndpointDispatch {
                     params['ingredients'],
                   ),
         ),
+        'getRecipes': _i1.MethodConnector(
+          name: 'getRecipes',
+          params: {},
+          call:
+              (
+                _i1.Session session,
+                Map<String, dynamic> params,
+              ) async => (endpoints['recipe'] as _i5.RecipeEndpoint).getRecipes(
+                session,
+              ),
+        ),
       },
     );
     modules['serverpod_auth_idp'] = _i6.Endpoints()

@@ -1,9 +1,6 @@
 import 'package:magic_recipe_client/magic_recipe_client.dart';
 import 'package:flutter/material.dart';
 import 'package:serverpod_flutter/serverpod_flutter.dart';
-import 'package:serverpod_auth_idp_flutter/serverpod_auth_idp_flutter.dart';
-
-import 'screens/greetings_screen.dart';
 
 /// Sets up a global client object that can be used to talk to the server from
 /// anywhere in our app. The client is generated from your server code
@@ -16,25 +13,18 @@ late final Client client;
 
 late String serverUrl;
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-
+void main() {
   // When you are running the app on a physical device, you need to set the
   // server URL to the IP address of your computer. You can find the IP
   // address by running `ipconfig` on Windows or `ifconfig` on Mac/Linux.
-  //
   // You can set the variable when running or building your app like this:
-  // E.g. `flutter run --dart-define=SERVER_URL=https://api.example.com/`.
-  //
-  // Otherwise, the server URL is fetched from the assets/config.json file or
-  // defaults to http://$localhost:8080/ if not found.
-  final serverUrl = await getServerUrl();
+  // E.g. `flutter run --dart-define=SERVER_URL=https://api.example.com/`
+  const serverUrlFromEnv = String.fromEnvironment('SERVER_URL');
+  final serverUrl =
+      serverUrlFromEnv.isEmpty ? 'http://$localhost:8080/' : serverUrlFromEnv;
 
   client = Client(serverUrl)
-    ..connectivityMonitor = FlutterConnectivityMonitor()
-    ..authSessionManager = FlutterAuthSessionManager();
-
-  client.auth.initialize();
+    ..connectivityMonitor = FlutterConnectivityMonitor();
 
   runApp(const MyApp());
 }
@@ -45,9 +35,11 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Magic Recipe',
-      theme: ThemeData(primarySwatch: Colors.blue),
-      home: const MyHomePage(title: 'Magic Recipe'),
+      title: 'Serverpod Demo',
+      theme: ThemeData(
+        primarySwatch: Colors.blue,
+      ),
+      home: const MyHomePage(title: 'Serverpod Example'),
     );
   }
 }
@@ -63,7 +55,9 @@ class MyHomePage extends StatefulWidget {
 
 class MyHomePageState extends State<MyHomePage> {
   /// Holds the last result or null if no result exists yet.
-  String? _resultMessage;
+  Recipe? _recipe;
+
+  List<Recipe> _recipeHistory = [];
 
   /// Holds the last error message that we've received from the server or null
   /// if no error exists yet.
@@ -75,32 +69,37 @@ class MyHomePageState extends State<MyHomePage> {
 
   void _callGenerateRecipe() async {
     try {
-      // Reset the state.
       setState(() {
         _errorMessage = null;
-        _resultMessage = null;
+        _recipe = null;
         _loading = true;
       });
-
-      // Call our `generateRecipe` method on the server.
-      final result = await client.recipe.generateRecipe(
-        _textEditingController.text,
-      );
-
-      // Update the state with the recipe we got from the server.
+      final result =
+          await client.recipe.generateRecipe(_textEditingController.text);
       setState(() {
         _errorMessage = null;
-        _resultMessage = result;
+        _recipe = result;
         _loading = false;
+        _recipeHistory.insert(0, result);
       });
     } catch (e) {
-      // If something goes wrong, set an error message.
       setState(() {
         _errorMessage = '$e';
-        _resultMessage = null;
+        _recipe = null;
         _loading = false;
       });
     }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Get the favourite recipes from the database
+    client.recipe.getRecipes().then((favouriteRecipes) {
+      setState(() {
+        _recipeHistory = favouriteRecipes;
+      });
+    });
   }
 
   @override
@@ -109,37 +108,111 @@ class MyHomePageState extends State<MyHomePage> {
       appBar: AppBar(
         title: Text(widget.title),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16.0),
-              child: TextField(
-                controller: _textEditingController,
-                decoration: const InputDecoration(
-                  hintText: 'Enter your ingredients',
-                ),
+      body: Row(
+        children: [
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: Colors.grey[300]),
+              child: ListView.builder(
+                itemCount: _recipeHistory.length,
+                itemBuilder: (context, index) {
+                  final recipe = _recipeHistory[index];
+                  return ListTile(
+                    title: Text(
+                        recipe.text.substring(0, recipe.text.indexOf('\n'))),
+                    subtitle: Text('${recipe.author} - ${recipe.date}'),
+                    onTap: () {
+                      // Show the recipe in the text field
+                      _textEditingController.text = recipe.ingredients;
+                      setState(() {
+                        _recipe = recipe;
+                      });
+                    },
+                  );
+                },
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16.0),
-              child: ElevatedButton(
-                onPressed: _loading ? null : _callGenerateRecipe,
-                child: _loading
-                    ? const Text('Loading...')
-                    : const Text('Generate Recipe'),
+          ),
+          Expanded(
+            flex: 3,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16.0),
+                    child: TextField(
+                      controller: _textEditingController,
+                      decoration: const InputDecoration(
+                        hintText: 'Enter your ingredients',
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16.0),
+                    child: ElevatedButton(
+                      onPressed: _loading ? null : _callGenerateRecipe,
+                      child: _loading
+                          ? const Text('Loading...')
+                          : const Text('Send to Server'),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child:
+                          // Change the ResultDisplay to use the Recipe object
+                          ResultDisplay(
+                        resultMessage: _recipe != null
+                            ? '${_recipe?.author} on ${_recipe?.date}:\n'
+                              '${_recipe?.text}'
+                            : null,
+                        errorMessage: _errorMessage,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                child: ResultDisplay(
-                  resultMessage: _resultMessage,
-                  errorMessage: _errorMessage,
-                ),
-              ),
-            ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// ResultDisplays shows the result of the call. Either the returned result from
+/// the `example.greeting` endpoint method or an error message.
+class ResultDisplay extends StatelessWidget {
+  final String? resultMessage;
+  final String? errorMessage;
+
+  const ResultDisplay({
+    super.key,
+    this.resultMessage,
+    this.errorMessage,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    String text;
+    Color backgroundColor;
+    if (errorMessage != null) {
+      backgroundColor = Colors.red[300]!;
+      text = errorMessage!;
+    } else if (resultMessage != null) {
+      backgroundColor = Colors.green[300]!;
+      text = resultMessage!;
+    } else {
+      backgroundColor = Colors.grey[300]!;
+      text = 'No server response yet.';
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 50),
+      child: Container(
+        color: backgroundColor,
+        child: Center(
+          child: Text(text),
         ),
       ),
     );
